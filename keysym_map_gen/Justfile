@@ -21,7 +21,8 @@ keysyms:
         --name keysym_generator \
         --mount type=bind,source="$(pwd)/..",target=/xkeysym \
         archlinux:base \
-        sh -c "pacman -Syu rust xorgproto --noconfirm && \
+        sh -c "pacman -Syu rust libxkbcommon --noconfirm && \
         cargo run --manifest-path /xkeysym/keysym_map_gen/Cargo.toml \
+           /usr/include/xkbcommon/xkbcommon-keysyms.h \
            /xkeysym/src/keysyms_generated_phf.rs"
 

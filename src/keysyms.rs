@@ -58,16 +58,14 @@ use crate::keysyms_generated_phf::{KEYSYM_TO_NAME, NAME_TO_KEYSYM};
 
 #[allow(dead_code)]
 mod constants {
+    pub use crate::keysyms_generated_phf::{
+        XKB_KEYSYM_COUNT_EXPLICIT, XKB_KEYSYM_MAX_ASSIGNED, XKB_KEYSYM_MAX_EXPLICIT,
+        XKB_KEYSYM_MIN_ASSIGNED, XKB_KEYSYM_MIN_EXPLICIT, XKB_KEYSYM_NAME_MAX_SIZE,
+    };
     pub const XKB_KEYSYM_MIN: u32 = 0;
-    pub const XKB_KEYSYM_MIN_ASSIGNED: u32 = 0;
-    pub const XKB_KEYSYM_MAX_ASSIGNED: u32 = 0x1008ffb8;
-    pub const XKB_KEYSYM_MIN_EXPLICIT: u32 = 0;
-    pub const XKB_KEYSYM_MAX_EXPLICIT: u32 = 0x1008ffb8;
-    pub const XKB_KEYSYM_COUNT_EXPLICIT: usize = 2446;
     pub const XKB_KEYSYM_UNICODE_OFFSET: u32 = 0x01000000;
     pub const XKB_KEYSYM_UNICODE_MIN: u32 = 0x01000100;
     pub const XKB_KEYSYM_UNICODE_MAX: u32 = 0x0110ffff;
-    pub const XKB_KEYSYM_NAME_MAX_SIZE: usize = 27;
 }
 
 pub use constants::*;

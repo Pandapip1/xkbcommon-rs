@@ -23,45 +23,34 @@
  *
  */
 
-//! A generator that takes the system keysyms and compiles them into
-//! a list of Rust constants.
+//! A generator that takes the keysyms defined in libxkbcommon's
+//! `xkbcommon-keysyms.h` and compiles them into the keysym lookup
+//! tables and the keysym bounds derived from them.
 //!
-//! For some reason, the official source of truth for X11 keysyms are
-//! the "keysymdef" files distributed in the X11 package. Parsing
-//! these files typically involves using regexes to extract the values
-//! and converting to the more important values. Why this source
-//! isn't in a more conventionally parsed format, like JSON or even
-//! XML, is a mystery.
-//!
-//! I challenged myself to write a parser that preforms most of its
-//! processing in a single iterator combinator. I partially succeeded,
-//! but overall I lean a little too much on the last `for_each()`.
+//! libxkbcommon derives its own tables and bounds from the same header
+//! (see its `scripts/update-keysyms-derived-headers.py`), so the names,
+//! their order and the bounds match the libxkbcommon release that
+//! provides the header.
 
 use anyhow::Result;
 use regex::Regex;
 use std::{
+    collections::BTreeMap,
     env,
     fmt::Write as _,
     fs,
     io::{prelude::*, BufReader, BufWriter},
-    path::Path,
 };
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
 
-    // get the list of files to process
-    let prefix = Path::new("/usr/include/X11/");
-    let files = [
-        "keysymdef.h",
-        "XF86keysym.h",
-        "Sunkeysym.h",
-        "DECkeysym.h",
-        "HPkeysym.h",
-    ];
+    let mut args = env::args_os().skip(1);
+    let inpath = args.next().expect("path to xkbcommon-keysyms.h");
+    let outpath = args.next().expect("output file name");
 
-    // open the output file
-    let outpath = env::args_os().nth(1).expect("output file name");
+    tracing::info!("Opening {:?}", inpath);
+    let infile = BufReader::new(fs::File::open(&inpath)?);
     let mut outfile = BufWriter::new(fs::File::create(outpath)?);
 
     write!(
@@ -96,96 +85,55 @@ use xkeysym::Keysym;
     )?;
 
     // we're looking for lines of the following form:
-    // #define {some prefix}XK_{some key name} {some key code}
-    // the keycode may be wrapped in _EVDEVK(*), wchich means we have to
-    // add to it
-    //
-    // the keycode will always be in hexadecimal (0x2F) form
-    let line_matcher = Regex::new(r#"^#define\s+([a-zA-Z0-9_]*XK_[A-Za-z0-9_]+)\s+(.*)"#)?;
-    let evdevk = Regex::new(r#"_EVDEVK\(0x(.*)\)"#)?;
-    let hex_matcher = Regex::new(r#"0x([0-9a-fA-F]+)"#)?;
+    // #define XKB_KEY_{some key name} {some hexadecimal key code}
+    let line_matcher = Regex::new(r#"^#define\s+XKB_KEY_(\w+)\s+0x([0-9a-fA-F]+)\b"#)?;
 
-    // open the file and process the lines
-    let mut data = files
-        .iter()
-        .map(|fname| prefix.join(fname))
-        .inspect(|path| tracing::info!("Opening {:?}", path))
-        .map(fs::File::open)
-        .filter_map(|res| match res {
-            Ok(f) => Some(BufReader::new(f)),
-            Err(e) => {
-                tracing::error!("Unable to open file: {:?}", e);
-                None
-            }
-        })
-        .flat_map(|file| file.lines())
-        .filter_map(|line| match line {
-            Ok(line) => Some(line),
-            Err(e) => {
-                tracing::error!("Unable to read line: {:?}", e);
-                None
-            }
-        })
-        .filter_map(|line| {
-            let captures = line_matcher.captures(&line)?;
-            match (captures.get(1), captures.get(2)) {
-                (Some(name), Some(value)) => {
-                    Some((name.as_str().to_string(), value.as_str().to_string()))
-                }
-                _ => None,
-            }
-        })
-        .flat_map(|(name, value)| {
-            // if the value is wrapped in _EVDEVK(*), unwrap it
-            let (is_evdevk, hex_value) = if let Some(captures) = evdevk.captures(&value) {
-                (true, captures.get(1))
-            } else {
-                (
-                    false,
-                    hex_matcher.captures(&value).and_then(|caps| caps.get(1)),
-                )
-            };
+    let mut data = Vec::new();
+    for line in infile.lines() {
+        let line = line?;
+        if let Some(captures) = line_matcher.captures(&line) {
+            let value = u32::from_str_radix(&captures[2], 16)?;
+            data.push((value, captures[1].to_string()));
+        }
+    }
 
-            if let Some(hex_value) = hex_value {
-                let hex_value = hex_value.as_str();
+    // the canonical name of a keysym is the first name defined for it
+    let mut canonical_names = BTreeMap::new();
+    for (value, name) in &data {
+        canonical_names.entry(*value).or_insert(name.as_str());
+    }
 
-                // compute the value of the keysym
-                let mut hex_value = u64::from_str_radix(hex_value, 16).ok()?;
-                if is_evdevk {
-                    hex_value += 0x10081000;
-                }
+    const MIN_UNICODE_KEYSYM: u32 = 0x01000100;
+    const MAX_UNICODE_KEYSYM: u32 = 0x0110ffff;
+    const MAX_UNICODE_NAME: &str = "U10FFFF";
+    const MAX_KEYSYM_NAME: &str = "0x1fffffff";
 
-                // there is a duplicate symbol somewhere in here
-                if name.contains("Ydiaeresis") && hex_value == 0x100000ee {
-                    return None;
-                }
+    let keysym_min = *canonical_names.keys().next().expect("no keysyms found");
+    let keysym_max = *canonical_names.keys().next_back().unwrap();
+    let longest_canonical_name = canonical_names
+        .values()
+        .chain(&[MAX_UNICODE_NAME, MAX_KEYSYM_NAME])
+        .map(|name| name.len())
+        .max()
+        .unwrap();
 
-                // split apart the symbol at the end
-                let mut parts = name.split("XK_");
-                let prefix = parts.next().unwrap();
-                let symbol = parts.next().unwrap();
-
-                let needs_underscore = symbol.starts_with(|c: char| c.is_ascii_digit());
-
-                let keysym_name = format!(
-                    "{}{}{}",
-                    heck::AsShoutySnakeCase(prefix),
-                    if prefix.is_empty() && !needs_underscore {
-                        ""
-                    } else {
-                        "_"
-                    },
-                    &symbol
-                );
-
-                let keysym_str = format!("{}{}", prefix, &symbol);
-
-                return Some((hex_value, keysym_str, keysym_name));
-            }
-
-            None
-        })
-        .collect::<Vec<_>>();
+    writeln!(
+        outfile,
+        "
+pub const XKB_KEYSYM_MIN_ASSIGNED: u32 = {:#x};
+pub const XKB_KEYSYM_MAX_ASSIGNED: u32 = {:#x};
+pub const XKB_KEYSYM_MIN_EXPLICIT: u32 = {:#x};
+pub const XKB_KEYSYM_MAX_EXPLICIT: u32 = {:#x};
+pub const XKB_KEYSYM_COUNT_EXPLICIT: usize = {};
+pub const XKB_KEYSYM_NAME_MAX_SIZE: usize = {};",
+        keysym_min.min(MIN_UNICODE_KEYSYM),
+        keysym_max.max(MAX_UNICODE_KEYSYM),
+        keysym_min,
+        keysym_max,
+        canonical_names.len(),
+        // Extra byte for terminating NULL, as in libxkbcommon
+        longest_canonical_name + 1,
+    )?;
 
     let mut name_to_keysym_icase = data.clone();
     name_to_keysym_icase.sort_by(|a, b| {
@@ -199,25 +147,24 @@ use xkeysym::Keysym;
         }
     });
 
-    // sort data by hex value
-    // TODO: ensure this sorts by raw keysym ascending
-    data.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    // sort data by keysym value; the sort is stable, so names of the
+    // same keysym keep the header order and the canonical name is first
+    data.sort_by_key(|&(value, _)| value);
 
     // The phf_map
     let mut keysym_dump = format!(
         "
 use phf::phf_ordered_map;
 #[allow(unreachable_patterns)]
-pub(crate) static KEYSYM_TO_NAME: [(Keysym, &str); {}] = [
-        (xkeysym::NO_SYMBOL, \"NoSymbol\"),\n",
-        data.len() + 1
+pub(crate) static KEYSYM_TO_NAME: [(Keysym, &str); {}] = [\n",
+        data.len()
     );
-    data.iter().for_each(|(_, keysym_str, keysym_name)| {
+    data.iter().for_each(|(value, name)| {
         // Write a match entry for it.
         writeln!(
             keysym_dump,
-            "        (Keysym::{}, \"{}\"),",
-            &keysym_name, &keysym_str
+            "        (Keysym::new({:#x}), \"{}\"),",
+            value, name
         )
         .unwrap();
     });
@@ -229,21 +176,18 @@ pub(crate) static KEYSYM_TO_NAME: [(Keysym, &str); {}] = [
 
     let mut name_to_keysym = "
 #[allow(unreachable_patterns)]
-pub(crate) static NAME_TO_KEYSYM: phf::OrderedMap<&'static str, Keysym> = phf_ordered_map! {
-        \"NoSymbol\" => Keysym::NoSymbol,\n"
+pub(crate) static NAME_TO_KEYSYM: phf::OrderedMap<&'static str, Keysym> = phf_ordered_map! {\n"
         .to_string();
 
-    name_to_keysym_icase
-        .iter()
-        .for_each(|(_, keysym_str, keysym_name)| {
-            // Write a match entry for it.
-            writeln!(
-                name_to_keysym,
-                "        \"{}\" => Keysym::{},",
-                &keysym_str, &keysym_name
-            )
-            .unwrap();
-        });
+    name_to_keysym_icase.iter().for_each(|(value, name)| {
+        // Write a match entry for it.
+        writeln!(
+            name_to_keysym,
+            "        \"{}\" => Keysym::new({:#x}),",
+            name, value
+        )
+        .unwrap();
+    });
     // Write out the keysym dump.
     name_to_keysym.push_str(
         "
