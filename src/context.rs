@@ -31,7 +31,6 @@ use crate::atom::*;
 use crate::config::*;
 use crate::errors::*;
 use crate::rust_xkbcommon::{ContextFlags, RuleNames};
-use crate::utils::*;
 
 pub mod errors {
     use thiserror::Error;
@@ -213,32 +212,32 @@ impl Context {
         }
     }
 
-    pub fn include_path_append(&mut self, path: &str) -> Result<(), IncludePathAppendError> {
-        use nix::unistd::AccessFlags;
-
+    fn check_include_path(path: &str) -> Result<(), IncludePathAppendError> {
         use std::fs;
+        use std::io::ErrorKind;
+        use std::path::Path;
 
-        let err: Result<(), IncludePathAppendError> = {
-            let metadata =
-                fs::metadata(path).map_err(|e| IncludePathAppendError::DirectoryNotFound {
+        let failure = |error: std::io::Error| {
+            log::debug!("Cannot access include directory {path}: {error}");
+            if error.kind() == ErrorKind::PermissionDenied {
+                IncludePathAppendError::NoEaccesForFile(path.into())
+            } else {
+                IncludePathAppendError::DirectoryNotFound {
                     path: path.into(),
-                    error: e,
-                })?;
-
-            if !metadata.is_dir() {
-                return Err(IncludePathAppendError::IsNotDirectory(path.into()));
+                    error,
+                }
             }
-
-            // `check_eacces`
-            let mode = AccessFlags::R_OK | AccessFlags::X_OK;
-            if !check_permissions(&metadata, mode) {
-                return Err(IncludePathAppendError::NoEaccesForFile(path.into()));
-            }
-
-            Ok(())
         };
+        if !fs::metadata(path).map_err(failure)?.is_dir() {
+            return Err(IncludePathAppendError::IsNotDirectory(path.into()));
+        }
+        fs::read_dir(path).map_err(failure)?;
+        fs::metadata(Path::new(path).join(".")).map_err(failure)?;
+        Ok(())
+    }
 
-        if let Err(err) = err {
+    pub fn include_path_append(&mut self, path: &str) -> Result<(), IncludePathAppendError> {
+        if let Err(err) = Self::check_include_path(path) {
             self.failed_includes.push(path.into());
             log::debug!(
                 "{:?}: Include path failed: {} ({})",
