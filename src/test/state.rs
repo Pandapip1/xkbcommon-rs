@@ -849,3 +849,34 @@ fn get_keymap_2() -> Keymap {
 
     keymap.unwrap()
 }
+
+#[test]
+fn unbound_key_breaks_pending_modifier_latch() {
+    let shift = u32::from(Key::KEY_LEFTSHIFT.0) + EVDEV_OFFSET;
+    let unbound = u32::from(Key::KEY_RO.0) + EVDEV_OFFSET;
+    let source = format!(
+        r#"xkb_keymap {{
+            xkb_keycodes {{ <LFSH> = {shift}; <AB11> = {unbound}; }};
+            xkb_types {{ type "ONE_LEVEL" {{ modifiers = None; map[None] = Level1; }}; }};
+            xkb_compatibility {{}};
+            xkb_symbols {{
+                key <LFSH> {{ [ Shift_L ], actions[Group1] = [ LatchMods(modifiers=Shift) ] }};
+            }};
+        }};"#
+    );
+    let context = Context::new(crate::xkb_context::ContextFlags::NO_DEFAULT_INCLUDES).unwrap();
+    let keymap = Keymap::new_from_string(context, &source, KeymapFormat::TextV1, 0u32).unwrap();
+    assert_eq!(keymap.num_layouts_for_key(unbound), Some(0));
+    let mut state = State::new(keymap);
+    state.update_key(shift, KeyDirection::Down);
+    state.update_key(shift, KeyDirection::Up);
+    assert!(state
+        .mod_name_is_active("Shift", StateComponent::MODS_LATCHED)
+        .unwrap());
+    state.update_key(unbound, KeyDirection::Down);
+    assert!(!state
+        .mod_name_is_active("Shift", StateComponent::MODS_EFFECTIVE)
+        .unwrap());
+    state.update_key(unbound, KeyDirection::Up);
+    assert_eq!(state.serialize_mods(StateComponent::MODS_EFFECTIVE), 0);
+}
