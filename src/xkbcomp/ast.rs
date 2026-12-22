@@ -54,6 +54,7 @@ use super::include::parse_include_maps;
 use crate::atom::*;
 use crate::context::Context;
 use crate::errors::*;
+use crate::lexer::IntegerLiteral;
 use crate::xkbcomp::xkbcomp::ComponentNames;
 
 use xkeysym::Keysym;
@@ -373,10 +374,10 @@ impl ExprBoolean {
 pub(crate) struct ExprInteger {
     pub(super) op: ExprOpType,
     pub(super) value_type: ExprValueType,
-    pub(crate) ival: i64,
+    pub(crate) ival: IntegerLiteral,
 }
 impl ExprInteger {
-    pub(crate) fn create(ival: i64) -> Result<ExprDef, AstError> {
+    pub(crate) fn create(ival: IntegerLiteral) -> Result<ExprDef, AstError> {
         let op = ExprOpType::Value;
         let value_type = ExprValueType::Int;
 

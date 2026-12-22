@@ -52,6 +52,7 @@ use crate::atom::Atom;
 use crate::context::Context;
 use crate::errors::*;
 use crate::keysyms::keysym_from_name;
+use crate::lexer::IntegerLiteral;
 use crate::xkbcomp::ast::*;
 
 use crate::parser::XkbFileParser;
@@ -68,6 +69,40 @@ impl<'p> ParserParam<'p> {
     pub(crate) fn atom_intern(&mut self, ident: &str) -> Atom {
         self.ctx.atom_intern(ident)
     }
+}
+
+impl IntegerLiteral {
+    pub(crate) fn resolve_keysym(self, ctx: &Context) -> Option<Keysym> {
+        match self {
+            Self::DecimalDigit(digit) => Some(Keysym::new(Keysym::_0.raw() + digit)),
+            Self::Number(value) => resolve_numeric_keysym(ctx, value.into()),
+        }
+    }
+}
+
+pub(crate) fn resolve_numeric_keysym(ctx: &Context, value: i64) -> Option<Keysym> {
+    use crate::rust_xkbcommon::XKB_KEYSYM_MAX;
+
+    let keysym = u32::try_from(value)
+        .ok()
+        .filter(|&raw| raw <= XKB_KEYSYM_MAX)
+        .map(Keysym::new);
+    if keysym.is_none() {
+        log::warn!(
+            "{:?}: Unrecognized keysym \"{}\"",
+            XkbWarning::UnrecognizedKeysym,
+            value
+        );
+    }
+    if value >= 0 && ctx.get_log_verbosity() >= XKB_LOG_VERBOSITY_COMPREHENSIVE {
+        log::warn!(
+            "{:?}: numeric keysym \"{}\" ({:#x})",
+            XkbWarning::NumericKeysym,
+            value,
+            value
+        );
+    }
+    keysym
 }
 
 pub(crate) fn resolve_keysym(name: &str) -> Option<Keysym> {
@@ -192,7 +227,9 @@ impl XkbFile {
                 } else {
                     continue;
                 }
-            } else if xkb_file.flags.intersects(XkbMapFlags::MAP_IS_DEFAULT) {
+            } else if xkb_file.flags.intersects(XkbMapFlags::MAP_IS_DEFAULT)
+                || (first_file.is_none() && lexer.is_empty())
+            {
                 return Ok(Some(xkb_file));
             } else if first_file.is_none() {
                 first_file = Some(xkb_file);

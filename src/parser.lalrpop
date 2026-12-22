@@ -47,7 +47,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 //
-use crate::lexer::Token;
+use crate::lexer::{IntegerLiteral, Token};
 
 use crate::atom::Atom;
 use crate::parser_utils::*;
@@ -552,7 +552,7 @@ Lhs: Result<ExprDef, AstError> = {
 
 Terminal: Result<ExprDef,AstError> = {
 	<s:String> => ExprString::create(s),
-	<i:Integer> => ExprInteger::create(i.into()),
+	<i:"UINT"> => ExprInteger::create(i),
 	<f: Float> => ExprFloat::create(f),
 	<k: KeyName> => ExprKeyName::create(k),
 }
@@ -591,39 +591,7 @@ Keysym: Option<Keysym> = {
 	},
 	"SECTION" => Some(Keysym::section),
 	#[precedence(level="1")] #[assoc(side="all")]
-	<int: Integer> => {
-
-		use crate::keysyms::XKB_KEYSYM_MIN;
-		use crate::rust_xkbcommon::XKB_KEYSYM_MAX;
-
-		if int < XKB_KEYSYM_MIN {
-			log::warn!("{:?}: Unrecognized keysym \"{:#x}\"", 
-				XkbWarning::UnrecognizedKeysym, int); 
-			None
-		}
-
-		// Special case for digits 0..9
-		else if int < 10 { // XKB_KEY_0 .. XKB_KEY_9
-			Some(Keysym::new((Keysym::_0).raw() + int))
-		}
-		else {
-
-			log::warn!("{:?}: numeric keysym \"{:?}\" ({:#x})",
-				XkbWarning::NumericKeysym, int, int);
-			if int <= XKB_KEYSYM_MAX {
-				Some(Keysym::new(int))
-			}
-			else {
-				log::warn!("{:?}: Unrecognized keysym \"{:?}\"",
-					XkbWarning::UnrecognizedKeysym, int);
-				None
-
-			}
-
-		}
-
-	}	
-		
+	<int: "UINT"> => int.resolve_keysym(param.ctx),
 }
 
 // Not implemented
@@ -639,7 +607,7 @@ Float: f64 = {
 }
 
 Integer: u32 = {
-	<int: "UINT"> => int
+	<int: "UINT"> => int.value()
 }
 
 KeyCode: Keycode = {
@@ -674,7 +642,7 @@ extern {
 		"KEYNAME" => Token::Keyname(<String>),
 		"IDENT" => Token::Ident(<String>),
 		"STRING" => Token::String(<String>),
-		"UINT" => Token::UInt(<u32>),
+		"UINT" => Token::UInt(<IntegerLiteral>),
 		"FLOAT" => Token::Float(<f64>),
 		"OBRACE" => Token::Obrace,
 		"CBRACE" => Token::Cbrace,

@@ -54,7 +54,7 @@ use crate::context::Context;
 use crate::xkbcomp::ast::*;
 
 use crate::keymap::{ActionControls, ModSet, ModType, MOD_REAL_MASK_ALL, XKB_MAX_GROUPS};
-use crate::keysyms::*;
+use crate::parser_utils::resolve_numeric_keysym;
 use crate::rust_xkbcommon::*;
 use crate::text::*;
 
@@ -177,8 +177,7 @@ impl ExprDef {
         use ExprOpType::*;
         match self {
             ExprDef::Integer(int) if int.op == Value => {
-                // TODO: is is assured that this will be non-negative?
-                return u32::try_from(int.ival).ok();
+                return Some(int.ival.value());
             }
             // Non-Integer value
             expr if expr.op_type() == Value => {
@@ -243,7 +242,9 @@ impl ExprDef {
         use ExprOpType::*;
         match self {
             expr if expr.op_type() == Value => match expr {
-                ExprDef::Integer(e) if e.value_type == ExprValueType::Int => Some(e.ival),
+                ExprDef::Integer(e) if e.value_type == ExprValueType::Int => {
+                    Some(e.ival.value().into())
+                }
                 expr => {
                     log::error!(
                         "{:?}: Found constant of type {:?} where an int was expected",
@@ -499,10 +500,7 @@ impl ExprDef {
         use ExprOpType::*;
 
         match self {
-            ExprDef::Integer(i) if i.op == Value => {
-                // TODO: ensure non-negative?
-                Some(i.ival.try_into().ok()?)
-            }
+            ExprDef::Integer(i) if i.op == Value => i64::from(i.ival.value()).try_into().ok(),
             expr if expr.op_type() == Value => {
                 log::error!(
                     "{:?}: Found constant of type {:?} where a mask was expected",
@@ -676,42 +674,10 @@ impl ExprDef {
             }
         }
 
-        let val = self.resolve_integer(ctx)?;
-
-        if val < XKB_KEYSYM_MIN.into() {
-            log::warn!(
-                "{:?}: unrecognized keysym \"-0x{}\" ({})",
-                XkbWarning::UnrecognizedKeysym,
-                -val,
-                val
-            );
-            return None;
+        match self {
+            ExprDef::Integer(int) => int.ival.resolve_keysym(ctx),
+            expr => resolve_numeric_keysym(ctx, expr.resolve_integer(ctx)?),
         }
-
-        // special case for digits 0..9
-        if val < 10 {
-            let raw: u32 = Keysym::_0.raw() + u32::try_from(val).unwrap();
-            return Some(Keysym::from(raw));
-        }
-
-        if val <= XKB_KEYSYM_MAX.into() {
-            log::warn!(
-                "{:?}: numeric keysym \"0x{}\" ({})",
-                XkbWarning::NumericKeysym,
-                val,
-                val
-            );
-            return Some(Keysym::from(u32::try_from(val).unwrap()));
-        }
-
-        log::warn!(
-            "{:?}: unrecognized keysym \"-0x{}\" ({})",
-            XkbWarning::UnrecognizedKeysym,
-            -val,
-            val
-        );
-
-        None
     }
 
     pub(crate) fn resolve_mod(

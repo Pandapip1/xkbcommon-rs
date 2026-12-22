@@ -8,7 +8,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev xkb-data
       - name: test
-        run: cargo test --lib --all-features
+        run: cargo test --lib --test keymap_diagnostics --all-features

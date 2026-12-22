@@ -1,4 +1,6 @@
 // based loosely on message-codes.h
+pub(crate) const XKB_LOG_VERBOSITY_COMPREHENSIVE: i32 = 11;
+
 #[derive(Clone, Debug)]
 pub enum XkbMessageCode {
     Error(XkbError),

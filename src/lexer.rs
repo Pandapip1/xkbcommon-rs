@@ -169,19 +169,37 @@ enum RawToken<'input> {
     #[regex("0[xX][0-9a-fA-F]+", |lex| hex_convert(lex.slice()), priority=1)]
     HexNumber(u32),
 
-    #[regex("[0-9]+", |lex| lex.slice().parse().ok(), priority=1)]
+    #[regex("[0-9]", |lex| lex.slice().parse().ok(), priority=1)]
+    DecimalDigit(u32),
+
+    #[regex("[0-9][0-9]+", |lex| lex.slice().parse().ok(), priority=1)]
     UInt(u32),
 
     #[regex(r"[0-9]*\.[0-9]+", |lex| lex.slice().parse().ok(), priority=1)]
     Float(f64),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum IntegerLiteral {
+    DecimalDigit(u32),
+    Number(u32),
+}
+
+impl IntegerLiteral {
+    pub(crate) fn value(self) -> u32 {
+        match self {
+            Self::DecimalDigit(value) | Self::Number(value) => value,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Token {
     Skip,
     Keyname(String),
     String(String),
     Ident(String),
-    UInt(u32),
+    UInt(IntegerLiteral),
     Float(f64),
     Semi,
     Obrace,
@@ -255,7 +273,8 @@ impl<'token> From<RawToken<'token>> for Token {
             // remove brackets and process escape codes
             RawToken::String(s) => Token::String(process_string(s[1..s.len() - 1].as_bytes())),
             RawToken::Ident(s) => Token::keyword_match(s),
-            RawToken::UInt(s) => Token::UInt(s),
+            RawToken::DecimalDigit(d) => Token::UInt(IntegerLiteral::DecimalDigit(d)),
+            RawToken::UInt(n) | RawToken::HexNumber(n) => Token::UInt(IntegerLiteral::Number(n)),
             RawToken::Float(f) => Token::Float(f),
             RawToken::Semi => Token::Semi,
             RawToken::Obrace => Token::Obrace,
@@ -275,7 +294,6 @@ impl<'token> From<RawToken<'token>> for Token {
             RawToken::Invert => Token::Invert,
             // remove brackets
             RawToken::Keyname(s) => Token::Keyname(s[1..s.len() - 1].into()),
-            RawToken::HexNumber(u) => Token::UInt(u),
         }
     }
 }
