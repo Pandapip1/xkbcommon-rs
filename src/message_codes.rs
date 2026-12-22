@@ -1,4 +1,5 @@
 // based loosely on message-codes.h
+pub(crate) const XKB_LOG_VERBOSITY_DETAILED: i32 = 5;
 pub(crate) const XKB_LOG_VERBOSITY_COMPREHENSIVE: i32 = 11;
 
 #[derive(Clone, Debug)]

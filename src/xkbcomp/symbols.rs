@@ -1707,10 +1707,12 @@ impl ModMapEntry {
             Keysym(s) => match builder.find_key_for_symbol_mut(s) {
                 Some(key) => key,
                 None => {
-                    log::warn!("{:?}: Key \"{}\" not found in symbol map; Modifier map entry for {} not updated",
-                            XkbWarning::UnresolvedKeymapSymbol,
-                            self.u.keysym_text(&builder.context),
-                            builder.context.mod_index_text(info_mods, self.modifier.unwrap_or(0)));
+                    if builder.context.get_log_verbosity() >= XKB_LOG_VERBOSITY_DETAILED {
+                        log::warn!("{:?}: Key \"{}\" not found in symbol map; Modifier map entry for {} not updated",
+                                XkbWarning::UnresolvedKeymapSymbol,
+                                self.u.keysym_text(&builder.context),
+                                builder.context.mod_index_text(info_mods, self.modifier.unwrap_or(0)));
+                    }
                     return Err(CompileSymbolsError::NoSuchKeyForSym(s));
                 }
             },

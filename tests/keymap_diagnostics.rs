@@ -93,6 +93,7 @@ fn keymap_with_literal(symbol: &str) -> String {
     )
 }
 
+const DETAILED: i32 = 5;
 const VERBOSE: i32 = 10;
 const COMPREHENSIVE: i32 = 11;
 
@@ -197,4 +198,62 @@ fn modifier_maps_preserve_keysym_spelling() {
             state.update_key(code, KeyDirection::Up);
         }
     }
+}
+
+#[test]
+fn unresolved_modifier_keysyms_require_detailed_verbosity() {
+    use xkbcommon_rs::xkb_state::{KeyDirection, State, StateComponent};
+
+    let alt = reference_map().key_by_name("RALT").unwrap();
+    let text = format!(
+        r#"xkb_keymap {{
+            xkb_keycodes {{ <RALT> = {}; }};
+            xkb_types {{ type "ONE_LEVEL" {{ modifiers = None; map[None] = Level1; }}; }};
+            xkb_compatibility {{
+                interpret Any+AnyOf(all) {{ action = SetMods(modifiers=modMapMods); }};
+            }};
+            xkb_symbols {{
+                key <RALT> {{ [ Alt_R ] }};
+                modifier_map Mod1 {{ Alt_R, Meta_R }};
+            }};
+        }};"#,
+        alt.raw()
+    );
+    let reference = xkb::Keymap::new_from_string(
+        &xkb::Context::new(xkb::CONTEXT_NO_ENVIRONMENT_NAMES),
+        text.clone(),
+        xkb::KEYMAP_FORMAT_TEXT_V1,
+        xkb::KEYMAP_COMPILE_NO_FLAGS,
+    )
+    .unwrap();
+    for verbosity in [0, DETAILED - 1, DETAILED, VERBOSE, COMPREHENSIVE] {
+        let mut context = Context::new(ContextFlags::NO_DEFAULT_INCLUDES).unwrap();
+        context.set_log_verbosity(verbosity);
+        let (map, warnings) = parse_with_context(context, &text);
+        let mut state = State::new(map);
+        let mut expected = xkb::State::new(&reference);
+        for (direction, c_direction) in [
+            (KeyDirection::Down, xkb::KeyDirection::Down),
+            (KeyDirection::Up, xkb::KeyDirection::Up),
+        ] {
+            state.update_key(alt.raw(), direction);
+            expected.update_key(alt, c_direction);
+            assert_eq!(
+                state
+                    .mod_name_is_active("Mod1", StateComponent::MODS_EFFECTIVE)
+                    .unwrap(),
+                expected.mod_name_is_active("Mod1", xkb::STATE_MODS_EFFECTIVE)
+            );
+        }
+        if verbosity < DETAILED {
+            assert!(warnings.is_empty(), "verbosity {verbosity}: {warnings:?}");
+        } else {
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].starts_with("UnresolvedKeymapSymbol:"));
+            assert!(warnings[0].contains("Meta_R") && warnings[0].contains("Mod1"));
+        }
+    }
+    let (_, warnings) = parse(&text.replace("Meta_R", "<UNKN>"));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].starts_with("UndefinedKeycode:"));
 }
