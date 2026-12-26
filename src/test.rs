@@ -26,6 +26,7 @@ mod common;
 mod context;
 mod filecomp;
 mod fuzz;
+mod include_path;
 mod keymap;
 mod keyseq;
 mod keysym;
